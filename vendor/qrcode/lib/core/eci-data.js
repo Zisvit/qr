@@ -5,18 +5,27 @@ const Mode = require('./mode')
  *
  * `getLength()` returns the assignment value itself: this is what qr.js uses
  * to render the `ECI 000026 (UTF-8)` label in its summary. ECI segments carry
- * no character count indicator; the value is written directly after the
- * 4-bit mode indicator using 8, 16 or 24 bits depending on its range.
+ * no character count indicator: the assignment value is written after the
+ * 4-bit mode indicator as a length prefix followed by the value bits:
+ *
+ *   0   + 7 bits  (8 bits total)  for 0 <= v < 128
+ *   10  + 14 bits (16 bits total) for 128 <= v < 16384
+ *   110 + 21 bits (24 bits total) for 16384 <= v < 1000000
  */
 function ECIData (value) {
   this.mode = Mode.ECI
-  this.value = Number(value)
+  const v = Number(value)
+  if (!Number.isInteger(v) || v < 0 || v >= 1000000) {
+    throw new RangeError('Invalid ECI assignment value: ' + value)
+  }
+  this.value = v
 }
 
 ECIData.getBitsLength = function getBitsLength (value) {
-  if (value <= 0x7f) return 8
-  if (value <= 0x3fff) return 16
-  return 24
+  if (value < 128) return 8
+  if (value < 16384) return 16
+  if (value < 1000000) return 24
+  throw new RangeError('Invalid ECI assignment value: ' + value)
 }
 
 ECIData.prototype.getLength = function getLength () {
@@ -28,7 +37,17 @@ ECIData.prototype.getBitsLength = function getBitsLength () {
 }
 
 ECIData.prototype.write = function (bitBuffer) {
-  bitBuffer.put(this.value, this.getBitsLength())
+  const v = this.value
+  if (v < 128) {
+    bitBuffer.put(0, 1)
+    bitBuffer.put(v, 7)
+  } else if (v < 16384) {
+    bitBuffer.put(2, 2)
+    bitBuffer.put(v, 14)
+  } else {
+    bitBuffer.put(6, 3)
+    bitBuffer.put(v, 21)
+  }
 }
 
 module.exports = ECIData

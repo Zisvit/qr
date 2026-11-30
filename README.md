@@ -27,8 +27,8 @@ ln -sfn /home/deb/Projects/qr/qr.js ~/.local/bin/qr
 Если текст не передан — появится приглашение `Введите содержимое QR-кода:`.
 Можно также передать данные через pipe: `echo "https://example.org" | qr`.
 
-Библиотеки (`qrcode`, `dijkstrajs`, `pngjs`) уже лежат в `node_modules`,
-устанавливать ничего не нужно.
+Для свежего клона установите зависимости: `npm ci`.
+Библиотеки (`qrcode`, `dijkstrajs`, `pngjs`) после этого лежат в `node_modules`.
 
 ## Кодировка: авто и ручная
 
