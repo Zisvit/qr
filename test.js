@@ -44,6 +44,26 @@ run('справка упоминает --pager', () => {
   assert.match(out, /--no-pager/);
 });
 
+run('справка упоминает --scan и меню', () => {
+  const out = ok(call(['--help']));
+  assert.match(out, /-D, --scan/);
+  assert.match(out, /--device/);
+  assert.match(out, /--scan-timeout/);
+  assert.match(out, /1 — сканировать/);
+});
+
+run('--scan-timeout валидируется', () => {
+  const res = call(['--no-color', '--scan-timeout', '0', '--scan']);
+  assert.notStrictEqual(res.status, 0);
+  assert.match(res.stderr, /--scan-timeout/);
+});
+
+run('--scan с несуществующей камерой — понятная ошибка', () => {
+  const res = call(['--no-color', '--scan', '--device', '/dev/no-such-camera']);
+  assert.notStrictEqual(res.status, 0);
+  assert.match(res.stderr, /не найдена/);
+});
+
 run('--pager без TTY не ломает вывод', () => {
   const out = ok(call(['--no-color', '--pager', '--info', 'pager test']));
   assert.match(out, /pager test/);

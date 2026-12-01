@@ -6,6 +6,7 @@
  *
  * Особенности:
  *  • содержимое запрашивается интерактивно (или берётся из аргумента/stdin);
+ *  • при запуске без аргументов — меню: сканировать камерой или создать;
  *  • режим кодирования распределяется автоматически: numeric/alpha/byte
  *    (+ kanji при --sjis), с показом получившихся сегментов;
  *  • ручной режим через --mode numeric|alphanumeric|byte|kanji;
@@ -13,6 +14,7 @@
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const readline = require('readline');
 const { spawnSync } = require('child_process');
@@ -183,7 +185,8 @@ const HELP = `Использование:
   qr -m byte -e H -o qr.png "https://example.com"
   echo "привет" | qr --compact
 
-Если ТЕКСТ не передан, программа запросит его интерактивно (или прочитает stdin).
+Без аргументов в терминале появляется меню: 1 — сканировать QR камерой,
+2 — создать QR. С текстом/из stdin меню не показывается.
 
 ОПЦИИ КОДИРОВКИ:
   -m, --mode <auto|numeric|alphanumeric|byte|kanji>
@@ -223,6 +226,9 @@ const HELP = `Использование:
       --no-pager         Отключить пейджер (в т.ч. заданный в ~/.qrrc)
       --info             Подробная сводка по сегментам и кодировке
   -d, --decode <файл>    Прочитать QR из PNG/JPEG через zbarimg и вывести текст
+  -D, --scan             Сканировать QR с веб-камеры (ffmpeg + zbarimg)
+      --device <путь>    Камера для --scan (по умолчанию /dev/video0)
+      --scan-timeout <сек>  Ждать QR столько секунд (по умолчанию 30)
       --from-file <файл> Пакетно: одна непустая строка = один QR
   -h, --help             Показать эту справку
 
@@ -239,7 +245,9 @@ const HELP = `Использование:
   qr -t png -o qr.png --scale 12 "https://example.org"
   qr -t svg -o qr.svg --margin 2 --info "текст"
   qr --eci 26 --info "текст в UTF-8"
+  qr                       # меню: 1 — сканировать, 2 — создать
   qr --decode qr.png
+  qr --scan --device /dev/video0
   qr --from-file links.txt --compact
   qr --list-styles
   qr --no-pager --list-styles
@@ -257,7 +265,7 @@ const CONFIG_KEYS = new Set([
   '--mode', '--sjis', '--no-sjis', '--eci', '--ec', '--version', '--mask',
   '--scale', '--margin', '--dark', '--light', '--invert', '--type',
   '--output', '--compact', '--no-color', '--info', '--no-config', '--style',
-  '--pager', '--no-pager',
+  '--pager', '--no-pager', '--scan', '--device', '--scan-timeout',
 ]);
 
 /** Подставить значения из ~/.qrrc перед аргументами CLI (CLI имеет приоритет). */
@@ -317,6 +325,9 @@ function parseArgs(argv) {
     noPager: false,
     info: false,
     decode: null,
+    scan: false,
+    device: null,
+    scanTimeout: null,
     fromFile: null,
     listStyles: false,
     styles: false,
@@ -337,6 +348,8 @@ function parseArgs(argv) {
     '--output': 'output', '-o': 'output',
     '--eci': 'eci',
     '--decode': 'decode', '-d': 'decode',
+    '--device': 'device',
+    '--scan-timeout': 'scanTimeout',
     '--from-file': 'fromFile', '--batch': 'fromFile',
     '--style': 'style',
   };
@@ -351,6 +364,7 @@ function parseArgs(argv) {
     '--no-pager': 'noPager',
     '--info': 'info',
     '--no-config': 'noConfig',
+    '--scan': 'scan', '-D': 'scan',
     '--list-styles': 'listStyles',
     '--styles': 'styles', '-S': 'styles',
     '--help': 'help', '-h': 'help',
@@ -499,6 +513,9 @@ function normalize(raw) {
     pager: Boolean(!raw.noPager && process.stdout.isTTY),
     info: raw.info,
     decode: raw.decode === null ? null : String(raw.decode),
+    scan: Boolean(raw.scan),
+    device: raw.device === null ? '/dev/video0' : String(raw.device),
+    scanTimeout: intInRange(raw.scanTimeout, '--scan-timeout', 1, 600, 30),
     fromFile: raw.fromFile === null ? null : String(raw.fromFile),
     listStyles: raw.listStyles,
     styles: raw.styles,
@@ -542,6 +559,23 @@ async function acquireContent(parts) {
         return;
       }
       resolve(answer);
+    });
+  });
+}
+
+/** Меню при запуске `qr` без аргументов: сканировать или создать. */
+function chooseAction() {
+  return new Promise((resolve, reject) => {
+    process.stdout.write(`${C.cyan}Что делаем?${C.reset}\n`
+      + `  ${C.green}1${C.reset} — сканировать QR с камеры\n`
+      + `  ${C.green}2${C.reset} — создать QR\n`);
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.question('Выберите 1 или 2: ', (answer) => {
+      rl.close();
+      const value = String(answer).trim();
+      if (value === '1') return resolve('scan');
+      if (value === '2') return resolve('create');
+      return reject(new Error('Нужно ввести 1 (сканировать) или 2 (создать).'));
     });
   });
 }
@@ -850,6 +884,66 @@ async function pickStyleInteractive(content, cfg, qr) {
 // Декодирование и пакетный режим
 // ---------------------------------------------------------------------------
 
+/** Сканирование QR с камеры через ffmpeg + zbarimg (без дополнительных пакетов). */
+function scanFromCamera(cfg) {
+  for (const [bin, hint] of [
+    ['ffmpeg', 'установите ffmpeg'],
+    ['zbarimg', 'установите пакет zbar-tools'],
+  ]) {
+    const probe = spawnSync(bin, ['--version'], { stdio: 'ignore' });
+    if (probe.error) {
+      if (probe.error.code === 'ENOENT') throw new Error(`Для --scan нужен ${bin} (${hint}).`);
+      throw probe.error;
+    }
+  }
+  if (!fs.existsSync(cfg.device)) {
+    throw new Error(`Камера ${cfg.device} не найдена. Укажите другую через --device.`);
+  }
+
+  const frame = path.join(os.tmpdir(), `qr-scan-${process.pid}.png`);
+  const deadline = Date.now() + cfg.scanTimeout * 1000;
+  let attempts = 0;
+  out(`${C.dim}Наведите камеру на QR-код... Ctrl+C — отмена.${C.reset}\n`);
+
+  try {
+    while (Date.now() < deadline) {
+      attempts++;
+      try { fs.unlinkSync(frame); } catch { /* frame ещё нет */ }
+
+      const cap = spawnSync('ffmpeg', [
+        '-y', '-loglevel', 'error', '-f', 'v4l2', '-video_size', '640x480',
+        '-i', cfg.device, '-frames:v', '1', frame,
+      ], { stdio: 'ignore', timeout: 5000 });
+
+      if (cap.error) throw cap.error;
+      if (cap.status !== 0 || !fs.existsSync(frame)) {
+        if (attempts === 1) {
+          throw new Error(`Не удалось получить кадр с ${cfg.device}. Проверьте, что камера свободна.`);
+        }
+      } else {
+        const res = spawnSync('zbarimg', ['--quiet', '--raw', frame], {
+          encoding: 'utf8',
+          maxBuffer: 16 * 1024 * 1024,
+        });
+        if (res.status === 0) {
+          const text = String(res.stdout || '').replace(/\r?\n$/, '');
+          if (text) {
+            out(`${C.green}✓ Сканировано:${C.reset} ${text}\n`);
+            return text;
+          }
+        }
+      }
+
+      // Небольшая пауза между кадрами, чтобы не забивать CPU.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 150);
+    }
+  } finally {
+    try { fs.unlinkSync(frame); } catch { /* уже удалён */ }
+  }
+
+  throw new Error(`QR-код не найден за ${cfg.scanTimeout} с. Поднесите код ближе к камере или увеличьте --scan-timeout.`);
+}
+
 function decodeFile(file) {
   if (!fs.existsSync(file)) throw new Error(`Файл не найден: ${file}`);
 
@@ -954,7 +1048,8 @@ function friendlyError(err) {
 // ---------------------------------------------------------------------------
 
 async function main() {
-  const cfg = normalize(parseArgs(loadConfigArgs(process.argv.slice(2))));
+  const cliArgs = process.argv.slice(2);
+  const cfg = normalize(parseArgs(loadConfigArgs(cliArgs)));
   if (cfg.noColor) disableColors();
 
   if (cfg.help) {
@@ -966,10 +1061,23 @@ async function main() {
   if (cfg.decode) {
     return maybePager(cfg, () => { decodeFile(cfg.decode); });
   }
+  if (cfg.scan) {
+    return maybePager(cfg, () => { scanFromCamera(cfg); });
+  }
   if (cfg.fromFile) {
     // -o без расширения в пакетном режиме означает каталог → нужен файловый тип.
     if (cfg.output !== null && cfg.type === 'terminal') cfg.type = 'png';
     return maybePager(cfg, () => batchGenerate(cfg));
+  }
+
+  // Голый `qr` в терминале — меню, а не сразу приглашение ввода.
+  const showMenu = cliArgs.length === 0 && process.stdin.isTTY
+    && !cfg.listStyles && !cfg.styles && cfg.parts.length === 0;
+  if (showMenu) {
+    const action = await chooseAction();
+    if (action === 'scan') {
+      return maybePager(cfg, () => { scanFromCamera(cfg); });
+    }
   }
 
   let cfgFinal = cfg;
