@@ -1,74 +1,38 @@
-# terminal-qr
+# terminal-qr (Rust)
 
-`terminal-qr` — QR-инструмент для терминала на Node.js: генерация, стилизация, экспорт и декодирование в одном CLI. Делает обычные «чёрно-белые квадратики» удобным рабочим инструментом.
+CLI для генерации и декодирования QR-кодов в терминале. Rust-версия (замена прежней Node.js-реализации).
 
-## Почему это удобно
+## Возможности
 
-- **Понимает контекст:** текст, URL и `user@email` распознаются автоматически.
-- **Умеет кодировку как надо:** авто-выбор numeric/alphanumeric/byte/kanji, ручной режим, ECI.
-- **Красиво выводит:** 15 встроенных стилей + интерактивный выбор стрелками.
-- **Не только показывает:** экспорт в PNG/SVG/TXT, декодирование PNG/JPEG, сканирование с камеры.
-- **Подходит для скриптов:** batch-режим из файла, pager, `~/.qrrc`.
+- Генерация QR в `terminal` / `png` / `svg` / `txt`.
+- Уровень коррекции `L/M/Q/H`, фиксированная версия `1..40`, margin, scale.
+- 15 стилей (`--list-styles`) + свои `--dark/--light` + `--invert`, интерактивный выбор `--styles`.
+- Компактный терминальный вывод (`--compact`) и `--no-color`.
+- `--info` — информация о QR.
+- `--decode <файл>` — декодирование через `zbarimg`.
+- `--scan` — захват с камеры через `ffmpeg` + `zbarimg` (`--device`, `--scan-timeout`).
+- `--from-file <файл>` — пакетная генерация (одна непустая строка = один QR).
+- Чтение текста из аргумента или stdin.
+- Конфиг по умолчанию: `~/.qrrc` (JSON: `ec`, `scale`, `margin`, `style`, `compact`, `no_color`).
 
 ## Быстрый старт
 
 ```bash
-# зависимость
-npm install
-
-# QR прямо в терминал
-node qr.js "Привет, мир!"
-
-# интерактивное меню (создать / сканировать)
-node qr.js
-
-# PNG
-node qr.js -t png -o qr.png "https://example.org"
-
-# выбрать стиль стрелками
-node qr.js --styles "выбери расцветку стрелками"
+cargo build --release
+./target/release/qr "https://example.com"
 ```
 
-> Пакет `qrcode` подтягивается из `vendor/qrcode` (`file:vendor/qrcode`).
-
-## Возможности
-
-### Генерация и кодировка
-- Авто-определение: URL / email / обычный текст.
-- Режимы: `auto`, `numeric`, `alphanumeric`, `byte`, `kanji`.
-- ECI-метка (`--eci`, например `26` для UTF-8).
-- Уровень коррекции `L/M/Q/H`, версия 1..40, маска 0..7.
-
-### Вывод
-- `terminal` (цветной/монохромный, compact).
-- `png`, `svg`, `txt`.
-- Пейджер `less -R` по умолчанию для TTY (можно отключить).
-
-### Стили
-- 15 пресетов (`--list-styles`) + собственные `--dark/--light` + `--invert`.
-- Интерактивный выбор: `--styles`.
-
-### Декодирование / сканирование
-- `--decode <файл>` — PNG/JPEG через `zbarimg`.
-- `--scan` — камера через `ffmpeg + zbarimg` (`--device`, `--scan-timeout`).
-
-### Автоматизация
-- `--from-file <файл>` — одна непустая строка = один QR.
-- `--info` — сводка по сегментам/кодировке.
-- `~/.qrrc` — JSON-настройки по умолчанию (`--no-config` чтобы игнорировать).
-
-## Примеры
+Примеры:
 
 ```bash
-node qr.js --mode numeric "1234567890"
-node qr.js --mode alphanumeric "ORDER-42"
-node qr.js --mode byte -e Q --dark '#1e90ff' --light '#ffffff' "тест"
-node qr.js -t svg -o qr.svg --margin 2 --info "текст"
-node qr.js --eci 26 --info "текст в UTF-8"
-node qr.js --decode qr.png
-node qr.js --scan --device /dev/video0
-node qr.js --from-file links.txt --compact
-cat link.txt | node qr.js --compact
+qr --compact "HELLO"
+qr -e H -t png -o qr.png "текст"
+qr -t svg -o qr.svg --margin 2 --info "текст"
+qr --style ocean --compact "https://example.com"
+qr --decode qr.png
+qr --scan --device /dev/video0
+qr --from-file links.txt --compact
+cat link.txt | qr --compact
 ```
 
 ## Важные опции
@@ -76,8 +40,7 @@ cat link.txt | node qr.js --compact
 | Опция | Назначение |
 |---|---|
 | `-e, --ec <L\|M\|Q\|H>` | Уровень коррекции ошибок |
-| `-v, --version <1..40>` | Фиксированная версия QR |
-| `--mask <0..7>` | Маска |
+| `-v, --qr-version <1..40>` | Фиксированная версия QR |
 | `-s, --scale <px>` | Размер модуля для PNG/SVG |
 | `--margin <n>` | Тихая зона |
 | `--style <id>` / `--styles` | Стиль / интерактивный выбор |
@@ -87,27 +50,19 @@ cat link.txt | node qr.js --compact
 | `--from-file <файл>` | Пакетная генерация |
 | `--decode` / `--scan` | Декодирование / сканирование |
 
-Полный список: `node qr.js --help`.
+Полный список: `qr --help`.
 
-## Структура
-
-```text
-.
-├── qr.js           # CLI: генерация/стили/декод/скан/pager/config
-├── test.js         # тесты
-├── package.json
-└── vendor/qrcode/  # локальная зависимость qrcode
-```
-
-## Проверка
+## Сборка и проверка
 
 ```bash
-node --check qr.js
-node test.js
+cargo check
+cargo test
+cargo run -- --compact "test"
 ```
 
 ## Ограничения
 
 - Для `--decode` нужен `zbarimg`.
 - Для `--scan` нужны `ffmpeg` и `zbarimg`, а также доступ к камере.
+- Аргументы `--mode/--eci/--mask` принимаются для совместимости; выбор маски/ECI в текущей Rust-версии ограничен возможностями используемого QR-движка.
 - Качество терминального отображения зависит от шрифта/поддержки Unicode и цветов.

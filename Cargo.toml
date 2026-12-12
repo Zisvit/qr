@@ -1,0 +1,18 @@
+[package]
+name = "terminal-qr"
+version = "1.1.0"
+edition = "2021"
+description = "Terminal QR code generator/decoder"
+license = "MIT"
+
+[[bin]]
+name = "qr"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.5.20", features = ["derive"] }
+qrcode = "0.14"
+image = { version = "=0.25.1", default-features = false, features = ["png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
